@@ -8,6 +8,8 @@ that change between scrapes, pending->posted with amount or description
 changes that the old matcher could not bridge, same-date insert
 ordering, snapshot recompute after older-than-existing inserts, and
 the two validation paths (aggregate balance and posting-order chain).
+Also the importer-supplied fields: matching on `bank_transaction_id`,
+a given `transaction_date`, and a payload with no `ending_balance`.
 """
 
 # system imports
@@ -16,13 +18,16 @@ from collections.abc import Callable
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from unittest.mock import MagicMock, call
+from zoneinfo import ZoneInfo
 
 # 3rd party imports
 #
 import pytest
 import pytest_check as check
+from django.urls import reverse
 from djmoney.money import Money
 from pytest_mock import MockerFixture
+from rest_framework.test import APIClient
 
 # Project imports
 #
@@ -57,6 +62,8 @@ def _stx(
     amount: Decimal,
     transaction_type: str = "purchase",
     running_balance: Decimal | None = None,
+    bank_transaction_id: str | None = None,
+    transaction_date: datetime | None = None,
 ) -> sync_scrape_svc.ScrapedTransaction:
     """Build a ScrapedTransaction with the conventions used in these tests."""
     return sync_scrape_svc.ScrapedTransaction(
@@ -66,6 +73,8 @@ def _stx(
         amount=Money(amount, "USD"),
         transaction_type=transaction_type,
         running_balance=running_balance,
+        bank_transaction_id=bank_transaction_id,
+        transaction_date=transaction_date,
     )
 
 
@@ -74,14 +83,16 @@ def _stx(
 #
 def _payload(
     *,
-    ending_balance: Decimal,
+    ending_balance: Decimal | None,
     transactions: list[sync_scrape_svc.ScrapedTransaction],
     scraped_at: datetime | None = None,
 ) -> sync_scrape_svc.ScrapeSyncPayload:
     """Build a ScrapeSyncPayload with USD defaults."""
     return sync_scrape_svc.ScrapeSyncPayload(
         scraped_at=scraped_at or datetime(2026, 5, 19, 12, 0, tzinfo=UTC),
-        ending_balance=Money(ending_balance, "USD"),
+        ending_balance=(
+            None if ending_balance is None else Money(ending_balance, "USD")
+        ),
         transactions=transactions,
     )
 
@@ -1609,3 +1620,294 @@ class TestSyncScrapeDetailsNeeded:
             [(0, str(stored.id))],
             "listed with the stored row's id",
         )
+
+
+########################################################################
+########################################################################
+#
+def _coffee(
+    bank_transaction_id: str | None,
+    *,
+    pending: bool = False,
+    day: int = 18,
+    raw_description: str = "COFFEE SHOP",
+) -> sync_scrape_svc.ScrapedTransaction:
+    """A -4.50 purchase on 2026-05-<day>, with or without an id."""
+    return _stx(
+        pending=pending,
+        posted_date=datetime(2026, 5, day, 12, 0, tzinfo=UTC),
+        raw_description=raw_description,
+        amount=Decimal("-4.50"),
+        bank_transaction_id=bank_transaction_id,
+    )
+
+
+########################################################################
+########################################################################
+#
+@pytest.mark.usefixtures("mock_send_notification_now")
+class TestSyncScrapeImporterFields:
+    """Tests for the fields an importer with its own ids supplies."""
+
+    ####################################################################
+    #
+    @pytest.fixture
+    def sync(
+        self, empty_account: BankAccount
+    ) -> Callable[..., sync_scrape_svc.ScrapeSyncReport]:
+        """Sync rows into `empty_account`, with no ending balance."""
+
+        def _sync(
+            *rows: sync_scrape_svc.ScrapedTransaction,
+        ) -> sync_scrape_svc.ScrapeSyncReport:
+            return sync_scrape_svc.sync_scrape(
+                empty_account,
+                _payload(ending_balance=None, transactions=list(rows)),
+            )
+
+        return _sync
+
+    ####################################################################
+    #
+    def test_an_id_match_survives_a_new_date_and_description(
+        self,
+        empty_account: BankAccount,
+        sync: Callable[..., sync_scrape_svc.ScrapeSyncReport],
+    ) -> None:
+        """
+        GIVEN: a row stored with id TRN-1 on 05-01
+        WHEN:  TRN-1 comes again dated 05-20, outside the dedup window,
+               with another description
+        THEN:  it is skipped: the account still has one row
+        """
+        sync(_coffee("TRN-1", day=1, raw_description="PURCHASE 0501 COFFEE"))
+
+        report = sync(_coffee("TRN-1", day=20))
+
+        check.equal(report.skipped_posted, 1, "skipped")
+        check.equal(report.inserted_posted, 0, "nothing inserted")
+        check.equal(
+            Transaction.objects.filter(bank_account=empty_account).count(),
+            1,
+            "one row",
+        )
+
+    ####################################################################
+    #
+    def test_same_key_different_ids_are_two_transactions(
+        self,
+        empty_account: BankAccount,
+        sync: Callable[..., sync_scrape_svc.ScrapeSyncReport],
+    ) -> None:
+        """
+        GIVEN: two purchases with the same date, amount and description
+               but different ids, as two coffees on one day
+        WHEN:  they are synced, then synced again
+        THEN:  both are inserted the first time and both skipped the
+               second
+        """
+        first = sync(_coffee("TRN-1"), _coffee("TRN-2"))
+        second = sync(_coffee("TRN-1"), _coffee("TRN-2"))
+
+        check.equal(first.inserted_posted, 2, "both inserted")
+        check.equal(second.skipped_posted, 2, "both skipped on resync")
+        check.equal(
+            Transaction.objects.filter(bank_account=empty_account).count(),
+            2,
+            "two rows",
+        )
+
+    ####################################################################
+    #
+    def test_a_row_stored_without_an_id_is_given_it(
+        self,
+        empty_account: BankAccount,
+        sync: Callable[..., sync_scrape_svc.ScrapeSyncReport],
+    ) -> None:
+        """
+        GIVEN: a row stored with no id
+        WHEN:  the same row arrives with id TRN-1, then again with
+               another description
+        THEN:  the first match is by dedup key and gives the stored row
+               the id; the second matches by id; there is one row
+        """
+        sync(_coffee(None))
+
+        by_key = sync(_coffee("TRN-1"))
+        by_id = sync(_coffee("TRN-1", raw_description="COFFEE SHOP #12"))
+
+        stored = Transaction.objects.get(bank_account=empty_account)
+        check.equal(by_key.skipped_posted, 1, "matched by key")
+        check.equal(stored.bank_transaction_id, "TRN-1", "given the id")
+        check.equal(by_id.skipped_posted, 1, "then matched by id")
+
+    ####################################################################
+    #
+    def test_the_same_id_twice_in_one_payload_is_one_row(
+        self, sync: Callable[..., sync_scrape_svc.ScrapeSyncReport]
+    ) -> None:
+        """
+        GIVEN: a payload carrying TRN-1 twice, with different descriptions
+        WHEN:  it is synced
+        THEN:  one row is inserted and the other skipped
+        """
+        report = sync(
+            _coffee("TRN-1"), _coffee("TRN-1", raw_description="COFFEE")
+        )
+
+        check.equal(report.inserted_posted, 1, "one inserted")
+        check.equal(report.skipped_posted, 1, "one skipped")
+
+    ####################################################################
+    #
+    @pytest.mark.parametrize(
+        "before,rows,posted,pending",
+        [
+            pytest.param(
+                [_coffee("TRN-1")],
+                [_coffee("TRN-1", pending=True)],
+                0,
+                0,
+                id="already-posted",
+            ),
+            pytest.param(
+                [],
+                [_coffee("TRN-1", pending=True), _coffee("TRN-1")],
+                1,
+                0,
+                id="posted-in-same-payload",
+            ),
+            pytest.param(
+                [],
+                [
+                    _coffee("TRN-1", pending=True),
+                    _coffee("TRN-1", pending=True),
+                ],
+                0,
+                1,
+                id="pending-twice",
+            ),
+        ],
+    )
+    def test_a_pending_row_whose_id_is_taken_is_dropped(
+        self,
+        sync: Callable[..., sync_scrape_svc.ScrapeSyncReport],
+        before: list[sync_scrape_svc.ScrapedTransaction],
+        rows: list[sync_scrape_svc.ScrapedTransaction],
+        posted: int,
+        pending: int,
+    ) -> None:
+        """
+        GIVEN: a pending row whose id a posted row already holds (stored,
+               or in the same payload), or another pending row carries
+        WHEN:  it is synced
+        THEN:  it is dropped, so the id stays unique and nothing counts
+               twice
+        """
+        sync(*before)
+
+        report = sync(*rows)
+
+        check.equal(report.inserted_posted, posted, "posted inserted")
+        check.equal(report.inserted_pending, pending, "pending inserted")
+
+    ####################################################################
+    #
+    def test_a_given_transaction_date_is_kept(
+        self,
+        empty_account: BankAccount,
+        sync: Callable[..., sync_scrape_svc.ScrapeSyncReport],
+    ) -> None:
+        """
+        GIVEN: a row posted 05-20 whose description says 05/18, with a
+               transaction_date of 05-16
+        WHEN:  it is synced
+        THEN:  its transaction date is 05-16, as given
+        """
+        given = datetime(2026, 5, 16, tzinfo=ZoneInfo("America/Los_Angeles"))
+        row = _stx(
+            pending=False,
+            posted_date=datetime(2026, 5, 20, 12, 0, tzinfo=UTC),
+            raw_description="PURCHASE 05/18 COFFEE",
+            amount=Decimal("-4.50"),
+            transaction_date=given,
+        )
+
+        sync(row)
+
+        stored = Transaction.objects.get(bank_account=empty_account)
+        assert stored.transaction_date == given
+
+    ####################################################################
+    #
+    def test_no_ending_balance_skips_the_balance_check(
+        self,
+        user: User,
+        sync: Callable[..., sync_scrape_svc.ScrapeSyncReport],
+    ) -> None:
+        """
+        GIVEN: a payload with no ending balance
+        WHEN:  it is synced
+        THEN:  no mismatch is reported and no owner is told of one
+        """
+        report = sync(_coffee("TRN-1"))
+
+        check.is_none(report.balance_mismatch, "no mismatch")
+        check.is_false(
+            Notification.objects.filter(
+                user=user, kind=BALANCE_MISMATCH
+            ).exists(),
+            "no notification",
+        )
+
+    ####################################################################
+    #
+    def test_the_endpoint_takes_the_importer_fields(
+        self, auth_client: APIClient, account: BankAccount
+    ) -> None:
+        """
+        GIVEN: an owned account
+        WHEN:  a sync-scrape POST carries ids, a transaction date, a
+               blank id, and no ending balance
+        THEN:  the rows are stored with their ids (blank as NULL) and
+               date, and no mismatch is reported
+        """
+        row = {
+            "is_pending": False,
+            "posted_date": "2026-05-20T12:00:00Z",
+            "raw_description": "COFFEE SHOP",
+            "amount": "-4.50",
+        }
+        body = {
+            "scraped_at": "2026-05-21T12:00:00Z",
+            "transactions": [
+                {
+                    **row,
+                    "bank_transaction_id": "TRN-1",
+                    "transaction_date": "2026-05-16T00:00:00-07:00",
+                },
+                {**row, "bank_transaction_id": "TRN-2"},
+                {**row, "bank_transaction_id": ""},
+            ],
+        }
+
+        response = auth_client.post(
+            reverse(
+                "api_v1:bankaccount-sync-scrape", kwargs={"id": account.id}
+            ),
+            body,
+            format="json",
+        )
+
+        assert response.status_code == 200, response.data
+        stored = {
+            tx.bank_transaction_id: tx.transaction_date
+            for tx in Transaction.objects.filter(bank_account=account)
+        }
+        check.equal(set(stored), {"TRN-1", "TRN-2", None}, "ids")
+        check.equal(
+            stored["TRN-1"],
+            datetime(2026, 5, 16, 7, 0, tzinfo=UTC),
+            "given date",
+        )
+        check.is_none(response.data["balance_mismatch"], "no mismatch")

@@ -12,7 +12,9 @@
         "amount": "-18.25",
         "amount_currency": "USD",
         "transaction_type": "",
-        "running_balance": null
+        "running_balance": null,
+        "bank_transaction_id": null,
+        "transaction_date": null
       },
       {
         "is_pending": false,
@@ -21,7 +23,9 @@
         "amount": "-6.50",
         "amount_currency": "USD",
         "transaction_type": "signature_purchase",
-        "running_balance": "1450.43"
+        "running_balance": "1450.43",
+        "bank_transaction_id": null,
+        "transaction_date": null
       }
     ]
   },
@@ -48,5 +52,5 @@
       ]
     }
   },
-  "description": "On an account whose previous sync left one pending row and whose balance agrees with the bank's.  `details_needed[].index` points into the submitted `transactions` array; send those rows' details to `transaction-details`."
+  "description": "On an account whose previous sync left one pending row and whose balance agrees with the bank's.  `details_needed[].index` points into the submitted `transactions` array; send those rows' details to `transaction-details`.  A web scrape has no transaction ids, so `bank_transaction_id` is null and rows are matched by date, amount and description; an importer whose source gives stable ids sends them, and may send `transaction_date` and leave out `ending_balance`."
 }

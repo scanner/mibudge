@@ -1075,11 +1075,13 @@ class Transaction(TransactionBaseClass):
     memo = models.TextField(max_length=512, null=True, blank=True)
     raw_description = models.TextField(max_length=512, editable=False)
 
-    # Opaque identifier assigned by the bank for this transaction. When set
-    # it is the same value for both the pending and settled versions of the
-    # same transaction, enabling reliable dedup across state transitions.
-    # Null for transactions imported before this field was added or from
-    # sources that do not supply a bank-side ID (CSV exports, OFX).
+    # The importer's id for this transaction, from a source that gives
+    # each transaction a stable id (SimpleFIN Bridge, an aggregator).
+    # sync-scrape matches on it before anything else, so a transaction
+    # whose description or date changes at the source is not imported
+    # twice.  Unique within a bank account; NULL when the source has no
+    # such id (CSV exports, web scrapes).  An account normally has one
+    # importer: importers that share an account must agree on the ids.
     #
     bank_transaction_id = models.CharField(
         max_length=256,
@@ -1251,6 +1253,15 @@ class Transaction(TransactionBaseClass):
     def lock_key(self) -> str:
         """Return the Redis lock key for this transaction."""
         return f"transaction:{self.id}"
+
+    class Meta:
+        constraints = [
+            # NULLs are distinct, so rows without an id never collide.
+            models.UniqueConstraint(
+                fields=["bank_account", "bank_transaction_id"],
+                name="transaction_bank_transaction_id_unique_per_account",
+            ),
+        ]
 
 
 ########################################################################

@@ -487,6 +487,17 @@ The BofA live and saved scrapers use the `sync-scrape` endpoint (`POST /api/v1/b
 2. **Dedup posted**: new settled transactions are compared against existing posted rows by (date, amount, raw description). Already-known rows are skipped; genuinely new ones are inserted.
 3. **Re-insert pending**: the scraper's current pending list is inserted fresh.
 4. **Snapshots recomputed**: per-transaction running balance snapshots and the Unallocated budget allocation snapshots are updated before the response returns.
+5. **Balance check**: the account's available balance is compared with the scrape's `ending_balance`, and the owners are told of a mismatch.
+
+#### Importers whose source has transaction ids
+
+A source such as SimpleFIN Bridge gives every transaction a stable id. An importer for such a source sends it on each row as `bank_transaction_id`, and the server matches on it before anything else:
+
+- A posted row is already known when a row in the account holds its id, whatever its date or description now says. Failing that, it is known when a row with no id has its (date, amount, raw description); that row is given the id. Two purchases with the same date, amount and description but different ids are two transactions.
+- A pending row whose id a posted row already holds is dropped: it has posted.
+- An id is unique within a bank account. One importer normally feeds an account; importers that share one must agree on its ids.
+
+Such an importer may also send each row's `transaction_date`, the purchase date when the source knows it; without one the server derives it from an MM/DD in the description, else the posted date. And it may leave out `ending_balance` for a source whose balance and transactions update on different schedules, which skips the balance check.
 
 This approach means pending transaction UUIDs are not stable across scrapes -- the DB record is deleted and re-created on every sync. Any external reference to a pending transaction's UUID will be stale after the next run.
 

@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+One migration, `moneypools.0045`, which stores blank `bank_transaction_id`s as NULL and makes the field unique within a bank account; it fails if two transactions in one account already share an id. It reverses: before going back to 0.5.0, run `manage.py migrate moneypools 0044` (blank ids stay NULL).
+
+### Added
+
+- `sync-scrape` matches posted rows on `bank_transaction_id`, an importer's stable id for each transaction, when a row carries one, and drops a pending row whose id has already posted
+- `sync-scrape` rows take an optional `transaction_date`, and `ending_balance` may be left out to skip the balance check
+
+### Changed
+
+- `bank_transaction_id` is unique within a bank account, and a blank one is stored as NULL
+
+### Fixed
+
+- `POST /api/v1/transactions/` saves `bank_transaction_id` instead of dropping it
+
 ## [0.5.0] - 2026-12-17
 
 Three migrations, `users.0010`, `credentials.0001` and `credentials.0002`, which move the API key table to the new `credentials` app and rename the expiring-key notification kind. All three reverse: before going back to 0.4.6, run `manage.py migrate users 0009`, which reverses them in order.

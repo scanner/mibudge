@@ -79,16 +79,24 @@ class TransactionSerializer(
         max_length=512, required=False, allow_blank=True
     )
 
-    # Counterpart on another account, populated asynchronously by the
-    # Bank-supplied stable per-transaction identifier.  editable=False
-    # on the model, so must be declared explicitly to be writable here.
+    # The importer's stable id for the transaction, unique within the
+    # bank account (a blank id is stored as NULL).  editable=False on the
+    # model, so must be declared explicitly to be writable here.
     # Writable on both create (importer supplies it) and PATCH (backfill
-    # for transactions imported before this field existed).
+    # for transactions imported before this field existed).  The default
+    # keeps it optional on create: DRF's UniqueTogetherValidator, built
+    # from the model's constraint, otherwise requires every field of the
+    # pair.
     #
     bank_transaction_id = serializers.CharField(
-        max_length=256, required=False, allow_null=True, allow_blank=True
+        max_length=256,
+        required=False,
+        allow_null=True,
+        allow_blank=True,
+        default=None,
     )
 
+    # Counterpart on another account, populated asynchronously by the
     # cross-account linker (moneypools.linking). Exposed as a plain
     # UUID so the UI can render an affordance without needing a full
     # nested serializer round-trip. Read-only: linking is controlled
@@ -369,6 +377,19 @@ class TransactionSerializer(
                 "Cannot revert a posted transaction to pending."
             )
         return value
+
+    ####################################################################
+    #
+    def validate_bank_transaction_id(self, value: str | None) -> str | None:
+        """Store a blank id as NULL, so it never collides with another.
+
+        Args:
+            value: The submitted id, possibly blank or None.
+
+        Returns:
+            The id, or None for a blank one.
+        """
+        return value or None
 
 
 ########################################################################

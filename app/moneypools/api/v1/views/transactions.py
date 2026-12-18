@@ -146,6 +146,7 @@ class TransactionViewSet(
             transaction_type=data.get("transaction_type", ""),
             memo=data.get("memo"),
             description=data.get("description", ""),
+            bank_transaction_id=data.get("bank_transaction_id"),
         )
         serializer.instance = tx
 

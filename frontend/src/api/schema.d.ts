@@ -346,7 +346,7 @@ export interface paths {
         put?: never;
         /**
          * Sync a bank-side scrape
-         * @description Reconcile this account against a fresh snapshot from a live bank scraper.  All existing pending transactions on the account are deleted, posted transactions from the scrape are de-duplicated against the database, and any new posted/pending rows are inserted in the order the scraper supplies (newest-first).  Per-transaction running balance snapshots and the unallocated-budget allocation snapshots are recomputed before the request returns.  Runs atomically under the account + unallocated-budget locks; on any error the database is unchanged.
+         * @description Reconcile this account against a fresh snapshot from a live bank scraper.  All existing pending transactions on the account are deleted, posted transactions from the scrape are de-duplicated against the database (by `bank_transaction_id` when a row has one, else by transaction date, amount and raw description), and any new posted/pending rows are inserted in the order the scraper supplies (newest-first).  A pending row whose `bank_transaction_id` is already posted is dropped.  When `ending_balance` is given, the account's available balance is checked against it.  Per-transaction running balance snapshots and the unallocated-budget allocation snapshots are recomputed before the request returns.  Runs atomically under the account + unallocated-budget locks; on any error the database is unchanged.
          */
         post: operations["bank_accounts_sync_scrape_create"];
         delete?: never;
@@ -2190,7 +2190,7 @@ export interface components {
             /** Format: date-time */
             scraped_at: string;
             /** Format: decimal */
-            ending_balance: string;
+            ending_balance?: string | null;
             transactions: components["schemas"]["ScrapeSyncTransactionRequest"][];
             /** @description ISO 4217 currency of `ending_balance`.  Optional: defaults to the bank account's currency, and any other currency is refused. */
             ending_balance_currency?: string;
@@ -2206,6 +2206,9 @@ export interface components {
             transaction_type: string;
             /** Format: decimal */
             running_balance?: string | null;
+            bank_transaction_id?: string | null;
+            /** Format: date-time */
+            transaction_date?: string | null;
             /** @description ISO 4217 currency of `amount`.  Optional: defaults to the bank account's currency, and any other currency is refused. */
             amount_currency?: string;
         };
