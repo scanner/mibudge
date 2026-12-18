@@ -599,18 +599,18 @@ Common responses: `400` · `401` · `404` · `429`
 
 **Sync a bank-side scrape.**
 
-Reconcile this account against a fresh snapshot from a live bank scraper.  All existing pending transactions on the account are deleted, posted transactions from the scrape are de-duplicated against the database, and any new posted/pending rows are inserted in the order the scraper supplies (newest-first).  Per-transaction running balance snapshots and the unallocated-budget allocation snapshots are recomputed before the request returns.  Runs atomically under the account + unallocated-budget locks; on any error the database is unchanged.
+Reconcile this account against a fresh snapshot from a live bank scraper.  All existing pending transactions on the account are deleted, posted transactions from the scrape are de-duplicated against the database (by `bank_transaction_id` when a row has one, else by transaction date, amount and raw description), and any new posted/pending rows are inserted in the order the scraper supplies (newest-first).  A pending row whose `bank_transaction_id` is already posted is dropped.  When `ending_balance` is given, the account's available balance is checked against it.  Per-transaction running balance snapshots and the unallocated-budget allocation snapshots are recomputed before the request returns.  Runs atomically under the account + unallocated-budget locks; on any error the database is unchanged.
 
 Example: One pending and one posted row, newest first.
 
-On an account whose previous sync left one pending row and whose balance agrees with the bank's.  `details_needed[].index` points into the submitted `transactions` array; send those rows' details to `transaction-details`.
+On an account whose previous sync left one pending row and whose balance agrees with the bank's.  `details_needed[].index` points into the submitted `transactions` array; send those rows' details to `transaction-details`.  A web scrape has no transaction ids, so `bank_transaction_id` is null and rows are matched by date, amount and description; an importer whose source gives stable ids sends them, and may send `transaction_date` and leave out `ending_balance`.
 
 Send:
 
 ```jsonc
 {
   "scraped_at": "2026-09-29T14:00:00Z",  // date-time · required
-  "ending_balance": "125.00",       // decimal · required
+  "ending_balance": "125.00",       // decimal | null · optional
   "transactions": [{...}],          // array of ScrapeSyncTransaction · required
   // ISO 4217 currency of `ending_balance`. Optional: defaults to the bank account's
   // currency, and any other currency is refused.
@@ -635,7 +635,9 @@ Nested objects: [ScrapeSyncTransaction](#scrapesynctransaction-object).
       "amount": "-18.25",
       "amount_currency": "USD",
       "transaction_type": "",
-      "running_balance": null
+      "running_balance": null,
+      "bank_transaction_id": null,
+      "transaction_date": null
     },
     {
       "is_pending": false,
@@ -644,7 +646,9 @@ Nested objects: [ScrapeSyncTransaction](#scrapesynctransaction-object).
       "amount": "-6.50",
       "amount_currency": "USD",
       "transaction_type": "signature_purchase",
-      "running_balance": "1450.43"
+      "running_balance": "1450.43",
+      "bank_transaction_id": null,
+      "transaction_date": null
     }
   ]
 }
@@ -872,6 +876,8 @@ Common responses: `400` · `401` · `404` · `429`
   "amount": "125.00",               // decimal · required
   "transaction_type": "string",     // string · optional
   "running_balance": "125.00",      // decimal | null · optional
+  "bank_transaction_id": "string",  // string | null · optional
+  "transaction_date": "2026-09-29T14:00:00Z",  // date-time | null · optional
   // ISO 4217 currency of `amount`. Optional: defaults to the bank account's currency,
   // and any other currency is refused.
   "amount_currency": "USD"          // string · optional

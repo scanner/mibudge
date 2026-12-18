@@ -1231,11 +1231,15 @@ paths:
       operationId: bank_accounts_sync_scrape_create
       description: Reconcile this account against a fresh snapshot from a live bank
         scraper.  All existing pending transactions on the account are deleted, posted
-        transactions from the scrape are de-duplicated against the database, and any
-        new posted/pending rows are inserted in the order the scraper supplies (newest-first).  Per-transaction
-        running balance snapshots and the unallocated-budget allocation snapshots
-        are recomputed before the request returns.  Runs atomically under the account
-        + unallocated-budget locks; on any error the database is unchanged.
+        transactions from the scrape are de-duplicated against the database (by `bank_transaction_id`
+        when a row has one, else by transaction date, amount and raw description),
+        and any new posted/pending rows are inserted in the order the scraper supplies
+        (newest-first).  A pending row whose `bank_transaction_id` is already posted
+        is dropped.  When `ending_balance` is given, the account's available balance
+        is checked against it.  Per-transaction running balance snapshots and the
+        unallocated-budget allocation snapshots are recomputed before the request
+        returns.  Runs atomically under the account + unallocated-budget locks; on
+        any error the database is unchanged.
       summary: Sync a bank-side scrape
       parameters:
       - in: path
@@ -6878,6 +6882,7 @@ components:
           type: string
           format: decimal
           pattern: ^-?\d{0,12}(?:\.\d{0,2})?$
+          nullable: true
         transactions:
           type: array
           items:
@@ -6887,7 +6892,6 @@ components:
           description: 'ISO 4217 currency of `ending_balance`.  Optional: defaults
             to the bank account''s currency, and any other currency is refused.'
       required:
-      - ending_balance
       - scraped_at
       - transactions
     ScrapeSyncTransactionRequest:
@@ -6914,6 +6918,14 @@ components:
           type: string
           format: decimal
           pattern: ^-?\d{0,12}(?:\.\d{0,2})?$
+          nullable: true
+        bank_transaction_id:
+          type: string
+          nullable: true
+          maxLength: 256
+        transaction_date:
+          type: string
+          format: date-time
           nullable: true
         amount_currency:
           type: string

@@ -1230,6 +1230,61 @@ class TestTransactionAPI:
 
     ####################################################################
     #
+    @pytest.mark.parametrize(
+        "first_id,second_id,second_status,stored",
+        [
+            pytest.param(None, None, 201, None, id="no-ids"),
+            pytest.param("", "", 201, None, id="blank-ids-are-null"),
+            pytest.param("TRN-1", "TRN-1", 400, "TRN-1", id="duplicate"),
+        ],
+    )
+    def test_bank_transaction_id_unique_per_account(
+        self,
+        auth_client: APIClient,
+        account: BankAccount,
+        first_id: str | None,
+        second_id: str | None,
+        second_status: int,
+        stored: str | None,
+    ) -> None:
+        """
+        GIVEN: an owned bank account
+        WHEN:  two transactions are POSTed with no id, blank ids, or the
+               same id
+        THEN:  without ids (blank counts as none) both are created, with
+               NULL ids; the same id twice is refused with a 400
+        """
+
+        def post(bank_transaction_id: str | None) -> Any:
+            body = {
+                "bank_account": str(account.id),
+                "amount": "-4.50",
+                "posted_date": "2026-04-01T12:00:00Z",
+                "transaction_type": "signature_purchase",
+                "raw_description": "COFFEE",
+            }
+            if bank_transaction_id is not None:
+                body["bank_transaction_id"] = bank_transaction_id
+            return auth_client.post(
+                reverse("api_v1:transaction-list"), body, format="json"
+            )
+
+        first = post(first_id)
+        second = post(second_id)
+
+        check.equal(first.status_code, 201, "first created")
+        check.equal(second.status_code, second_status, "second")
+        check.equal(
+            {
+                tx.bank_transaction_id
+                for tx in Transaction.objects.filter(bank_account=account)
+            },
+            {stored},
+            "stored ids",
+        )
+
+    ####################################################################
+    #
     def test_amount_immutable_after_create(
         self,
         auth_client: APIClient,

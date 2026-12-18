@@ -21,8 +21,10 @@ in the database.
 
 The fix is to stop matching.  Pending state is treated as ephemeral:
 on every sync the full set of pending rows for the account is wiped
-and re-inserted from the scrape.  Posted rows still use the stable
-(transaction_date, amount, raw_description) dedup key.
+and re-inserted from the scrape.  Posted rows are matched on the
+importer's own transaction id (`bank_transaction_id`) when its source
+gives one, and otherwise on the (transaction_date, amount,
+raw_description) dedup key.
 
 Algorithm
 ---------
@@ -31,24 +33,30 @@ unallocated-budget locks:
 
 1. Delete every pending Transaction (and its lone Unallocated
    TransactionAllocation) for the account.
-2. Compute the dedup map of existing posted rows within the scrape's
-   date window.
+2. Look up existing posted rows: those holding any id the payload
+   carries, anywhere in the account, and every row within the
+   payload's date window for the dedup key.
 3. Walk the scraped posted rows in reverse order (oldest-on-display
-   first) and INSERT INTO Transaction for those not in the dedup map.
-   Reverse order makes the highest `created_at` land on the
-   newest-on-display row, which is the tiebreaker the UI uses when
-   `transaction_date` collides.
-4. Walk the scraped pending rows in reverse order and insert them all.
+   first) and INSERT INTO Transaction for those not already stored.
+   A row with an id is stored when a row holds that id, or when a row
+   without an id has its dedup key; that row is given the id.  A row
+   without an id is stored when a row has its dedup key.  Reverse
+   order makes the highest `created_at` land on the newest-on-display
+   row, which is the tiebreaker the UI uses when `transaction_date`
+   collides.
+4. Walk the scraped pending rows in reverse order and insert them,
+   except one whose id a posted row already holds.
 5. Apply the accumulated bank_account / unallocated-budget balance
    deltas in a single save.
 6. Recompute per-Transaction snapshot columns
    (`bank_account_available_balance`, `bank_account_posted_balance`)
    and the Unallocated budget's allocation + ITx snapshots.
 7. Advance `last_imported_at` / `last_posted_through`.
-8. Validate: aggregate balance must equal the scrape's ending_balance;
-   a posting-order chain walk must agree row-by-row with the bank's
-   per-row running_balance values from the scrape.  Both populate the
-   returned report; neither aborts the sync.
+8. Validate: aggregate balance must equal the scrape's ending_balance,
+   when the payload has one; a posting-order chain walk must agree
+   row-by-row with the bank's per-row running_balance values from the
+   scrape.  Both populate the returned report; neither aborts the
+   sync.
 
 Pending Transaction UUIDs are unstable across scrapes by design.
 Cross-account `linked_transaction` FKs that pointed at a pending
@@ -135,9 +143,14 @@ class ScrapedTransaction:
     classifies the row purely from `is_pending`; how the scraper
     decided is not its concern.
 
-    The service derives `transaction_date` from the embedded MM/DD
-    pattern in `raw_description`, falling back to `posted_date` --
-    identical to `transaction.create()`'s logic.
+    `transaction_date` is the purchase datetime, when the importer
+    knows it.  When it is None the service derives it from the
+    embedded MM/DD pattern in `raw_description`, falling back to
+    `posted_date` -- identical to `transaction.create()`'s logic.
+
+    `bank_transaction_id` is the importer's own id for the
+    transaction, when its source gives each transaction a stable id
+    (SimpleFIN does; a web scrape does not).  None when there is none.
 
     `running_balance` is the bank-reported balance after this
     transaction was applied, in the bank's *posting* order.  Used only
@@ -150,6 +163,8 @@ class ScrapedTransaction:
     amount: moneyed.Money
     transaction_type: str = ""
     running_balance: Decimal | None = None
+    bank_transaction_id: str | None = None
+    transaction_date: datetime | None = None
 
 
 ########################################################################
@@ -163,10 +178,15 @@ class ScrapeSyncPayload:
     the bank renders it.  The service re-orders internally when
     inserting so that `created_at` tiebreakers preserve the scrape's
     top-to-bottom order in the mibudge UI.
+
+    `ending_balance` is the bank's balance, checked against the
+    account's available balance after the sync.  None skips the check,
+    for a source whose balance and transactions update on different
+    schedules.
     """
 
     scraped_at: datetime
-    ending_balance: moneyed.Money
+    ending_balance: moneyed.Money | None
     transactions: list[ScrapedTransaction]
 
 
@@ -197,7 +217,8 @@ class ScrapeSyncReport:
 
     `balance_mismatch` is the signed difference between the computed
     `account.available_balance` and the scrape's `ending_balance`;
-    `None` when they agree exactly.
+    `None` when they agree exactly or the payload has no
+    `ending_balance`.
 
     `posting_order_mismatches` is a list of human-readable warnings,
     one per row whose posting-order running balance disagrees with the
@@ -273,7 +294,10 @@ def sync_scrape(
                 f"Scraped transaction currency {stx.amount.currency!r} "
                 f"does not match account currency {account_currency!r}."
             )
-    if str(payload.ending_balance.currency) != account_currency:
+    if (
+        payload.ending_balance is not None
+        and str(payload.ending_balance.currency) != account_currency
+    ):
         raise ValueError(
             f"Scrape ending_balance currency "
             f"{payload.ending_balance.currency!r} does not match account "
@@ -400,7 +424,11 @@ def sync_scrape(
                 "pending": True,
             },
         )
-    if report.balance_mismatch is not None:
+    # A mismatch is only ever found against a stated ending balance.
+    if (
+        report.balance_mismatch is not None
+        and payload.ending_balance is not None
+    ):
         notify_for(
             bank_account,
             BALANCE_MISMATCH,
@@ -524,6 +552,9 @@ def _sync_scrape_locked(
     existing_by_date_amount: dict[
         tuple[date, Decimal], list[tuple[str, str, bool]]
     ] = {}
+    # The window's rows that hold no id, by dedup key: a scraped row
+    # with an id may match one stored before its importer sent ids.
+    unclaimed: dict[tuple[date, Decimal, str], list[tuple[str, bool]]] = {}
     if posted_normalized:
         min_date = (
             min(txn_dt.date() for _, _, _, txn_dt in posted_normalized)
@@ -539,7 +570,12 @@ def _sync_scrape_locked(
             transaction_date__date__gte=min_date,
             transaction_date__date__lte=max_date,
         ).values(
-            "id", "transaction_date", "amount", "raw_description", "details"
+            "id",
+            "transaction_date",
+            "amount",
+            "raw_description",
+            "details",
+            "bank_transaction_id",
         ):
             row_date = row["transaction_date"].date()
             row_amount = Decimal(row["amount"])
@@ -549,6 +585,30 @@ def _sync_scrape_locked(
             existing_by_date_amount.setdefault(
                 (row_date, row_amount), []
             ).append((row_desc, *row_info))
+            if row["bank_transaction_id"] is None:
+                unclaimed.setdefault(
+                    (row_date, row_amount, row_desc), []
+                ).append(row_info)
+
+    # Rows holding any id the payload carries, anywhere in the account:
+    # a row matched by id may since have changed its date or
+    # description, so the date window does not apply.
+    payload_ids = {
+        t.bank_transaction_id
+        for t in payload.transactions
+        if t.bank_transaction_id is not None
+    }
+    by_id: dict[str, tuple[str, bool]] = {}
+    if payload_ids:
+        for row in Transaction.objects.filter(
+            bank_account=bank_account,
+            pending=False,
+            bank_transaction_id__in=payload_ids,
+        ).values("id", "bank_transaction_id", "details"):
+            by_id[row["bank_transaction_id"]] = (
+                str(row["id"]),
+                row["details"] is not None,
+            )
 
     # --- 3. Insert new posted (reverse scrape order) -------------------
     new_tx_ids: list[str] = []
@@ -574,23 +634,29 @@ def _sync_scrape_locked(
 
     for idx, stx, posted_dt, txn_dt in reversed(posted_normalized):
         key = (txn_dt.date(), stx.amount.amount, stx.raw_description)
-        existing = existing_keys.get(key)
+
+        # A row with an id is matched by id; one without, by its dedup
+        # key, then by the truncation rescue.
+        if stx.bank_transaction_id is not None:
+            existing = _stored_by_id(
+                stx.bank_transaction_id, key, by_id, unclaimed
+            )
+        else:
+            existing = existing_keys.get(key)
+            if existing is None:
+                rescued = _matches_truncated(
+                    stx.raw_description,
+                    existing_by_date_amount.get((key[0], key[1]), ()),
+                )
+                if rescued is not None:
+                    existing = (rescued[1], rescued[2])
+
+        # Already stored: skip it, noting a row that lacks details.
         if existing is not None:
             skipped_posted += 1
             existing_id, existing_has_details = existing
             if not existing_has_details:
                 details_needed_idx[existing_id] = idx
-            continue
-
-        rescued = _matches_truncated(
-            stx.raw_description,
-            existing_by_date_amount.get((key[0], key[1]), ()),
-        )
-        if rescued is not None:
-            skipped_posted += 1
-            _, rescued_id, rescued_has_details = rescued
-            if not rescued_has_details:
-                details_needed_idx[rescued_id] = idx
             continue
 
         tx = _insert_transaction(
@@ -610,16 +676,33 @@ def _sync_scrape_locked(
         unalloc_delta += stx.amount.amount
 
         # Index the newly-inserted row so a subsequent scraped row in
-        # the same payload doesn't slip past via truncation rescue.
-        existing_keys[key] = (str(tx.id), False)
-        existing_by_date_amount.setdefault((key[0], key[1]), []).append(
-            (stx.raw_description, str(tx.id), False)
-        )
+        # the same payload doesn't slip past: by its id, or by its key
+        # and the truncation rescue.  A row with an id is not indexed by
+        # key, so a second transaction with the same key and another id
+        # is still inserted.
+        if stx.bank_transaction_id is not None:
+            by_id[stx.bank_transaction_id] = (str(tx.id), False)
+        else:
+            existing_keys[key] = (str(tx.id), False)
+            existing_by_date_amount.setdefault((key[0], key[1]), []).append(
+                (stx.raw_description, str(tx.id), False)
+            )
 
     # --- 4. Insert pending (reverse scrape order) ----------------------
     inserted_pending = 0
     new_pending_tx_ids: list[str] = []
+    pending_ids: set[str] = set()
     for stx in reversed(scraped_pending):
+        # A pending row whose id a posted row holds has already posted,
+        # and one whose id an earlier pending row took is that row.
+        if stx.bank_transaction_id is not None:
+            if (
+                stx.bank_transaction_id in by_id
+                or stx.bank_transaction_id in pending_ids
+            ):
+                continue
+            pending_ids.add(stx.bank_transaction_id)
+
         posted_dt, txn_dt = _normalize_dates(stx)
         tx = _insert_transaction(
             bank_account=bank_account,
@@ -679,17 +762,22 @@ def _sync_scrape_locked(
     bank_account.refresh_from_db()
 
     # --- 8. Aggregate balance validation -------------------------------
-    diff = bank_account.available_balance.amount - payload.ending_balance.amount
-    balance_mismatch = diff if diff != Decimal("0") else None
-    if balance_mismatch is not None:
-        logger.warning(
-            "sync_scrape: account %s balance mismatch: "
-            "computed=%s scrape=%s diff=%+.2f",
-            bank_account.id,
-            bank_account.available_balance.amount,
-            payload.ending_balance.amount,
-            diff,
+    balance_mismatch = None
+    if payload.ending_balance is not None:
+        diff = (
+            bank_account.available_balance.amount
+            - payload.ending_balance.amount
         )
+        if diff != Decimal("0"):
+            balance_mismatch = diff
+            logger.warning(
+                "sync_scrape: account %s balance mismatch: "
+                "computed=%s scrape=%s diff=%+.2f",
+                bank_account.id,
+                bank_account.available_balance.amount,
+                payload.ending_balance.amount,
+                diff,
+            )
 
     # --- 9. Posting-order chain validation -----------------------------
     posting_warnings = _validate_posting_order_chain(bank_account, payload)
@@ -730,6 +818,47 @@ def _sync_scrape_locked(
         new_pending_transaction_ids=new_pending_tx_ids,
         details_needed=details_needed,
     )
+
+
+########################################################################
+########################################################################
+#
+def _stored_by_id(
+    bank_transaction_id: str,
+    key: tuple[date, Decimal, str],
+    by_id: dict[str, tuple[str, bool]],
+    unclaimed: dict[tuple[date, Decimal, str], list[tuple[str, bool]]],
+) -> tuple[str, bool] | None:
+    """Find the stored row for a scraped row that carries an id.
+
+    That is the row holding the id.  Failing that, it is a row with no
+    id and the same dedup key, stored before the importer sent ids (or
+    by another import); that row is given the id, so later syncs match
+    it by id.  Each unclaimed row is claimed once, so two transactions
+    with the same key and different ids match two rows, or are
+    inserted.
+
+    Args:
+        bank_transaction_id: The scraped row's id.
+        key: The scraped row's `(transaction_date, amount,
+            raw_description)` dedup key.
+        by_id: Stored `(id, has_details)` by bank transaction id;
+            a claimed row is added to it.
+        unclaimed: The date window's rows with no id, by dedup key; a
+            claimed row is removed from it.
+
+    Returns:
+        The stored row's `(id, has_details)`, or None when the scraped
+        row is new.
+    """
+    stored = by_id.get(bank_transaction_id)
+    if stored is None and unclaimed.get(key):
+        stored = unclaimed[key].pop(0)
+        Transaction.objects.filter(id=stored[0]).update(
+            bank_transaction_id=bank_transaction_id
+        )
+        by_id[bank_transaction_id] = stored
+    return stored
 
 
 ########################################################################
@@ -796,8 +925,9 @@ def _normalize_dates(
 ) -> tuple[datetime, datetime]:
     """Derive `(posted_date_utc, transaction_date_utc)` from a scrape row.
 
-    Mirrors `transaction.create()`'s logic: the local calendar date
-    of `posted_date` is fed to `parse_transaction_date` so the
+    Mirrors `transaction.create()`'s logic: a supplied
+    `transaction_date` is used as given.  Otherwise the local calendar
+    date of `posted_date` is fed to `parse_transaction_date` so the
     MM/DD embedded in `raw_description` resolves correctly across
     year boundaries.
 
@@ -810,6 +940,12 @@ def _normalize_dates(
     posted = scraped.posted_date
     if posted.tzinfo is None:
         posted = posted.replace(tzinfo=UTC)
+    if scraped.transaction_date is not None:
+        txn_given = scraped.transaction_date
+        if txn_given.tzinfo is None:
+            txn_given = txn_given.replace(tzinfo=UTC)
+        return posted.astimezone(UTC), txn_given.astimezone(UTC)
+
     local_date = posted.date()
     parsed = parse_transaction_date(scraped.raw_description, local_date)
     txn = posted.replace(
@@ -865,6 +1001,7 @@ def _insert_transaction(
         raw_description=scraped.raw_description,
         pending=pending,
         transaction_type=scraped.transaction_type,
+        bank_transaction_id=scraped.bank_transaction_id,
         # Snapshot columns are filled in by
         # transaction_svc.recompute_transaction_snapshots after all
         # inserts are done; the placeholders here are overwritten.

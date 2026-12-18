@@ -28,8 +28,16 @@ class ScrapeSyncTransactionSerializer(serializers.Serializer):
     pending rows without a real settlement date -- e.g. BofA shows
     'Processing' in the date column -- and the scraper substitutes
     the current local datetime).  Posted rows carry the bank-supplied
-    settlement datetime.  `transaction_date` is derived server-side
-    from the embedded MM/DD pattern in `raw_description`.
+    settlement datetime.
+
+    `transaction_date` is the purchase datetime, when the importer knows
+    it; omitted, it is derived server-side from the embedded MM/DD
+    pattern in `raw_description`, else `posted_date`.
+
+    `bank_transaction_id` is the importer's own stable id for the
+    transaction, when its source has one.  Posted rows are matched on
+    it first; omitted (or blank), on (transaction date, amount,
+    raw_description).  Unique within the bank account.
 
     `running_balance` is optional and used only for the posting-order
     sanity walk; never persisted.
@@ -53,6 +61,22 @@ class ScrapeSyncTransactionSerializer(serializers.Serializer):
         allow_null=True,
         default=None,
     )
+    bank_transaction_id = serializers.CharField(
+        max_length=256,
+        required=False,
+        allow_null=True,
+        allow_blank=True,
+        default=None,
+    )
+    transaction_date = serializers.DateTimeField(
+        required=False, allow_null=True, default=None
+    )
+
+    ####################################################################
+    #
+    def validate_bank_transaction_id(self, value: str | None) -> str | None:
+        """Treat a blank id as no id."""
+        return value or None
 
 
 ########################################################################
@@ -64,6 +88,9 @@ class ScrapeSyncSerializer(BankAccountCurrencyMixin, serializers.Serializer):
     Validates a full bank-side snapshot for one account: when the
     scrape was taken, the bank's ending available balance, and the
     list of transactions (newest-first as the bank renders them).
+    `ending_balance` may be omitted or null: the balance check is then
+    skipped, for a source whose balance and transactions update on
+    different schedules.
     """
 
     scraped_at = serializers.DateTimeField()
@@ -71,6 +98,9 @@ class ScrapeSyncSerializer(BankAccountCurrencyMixin, serializers.Serializer):
         max_digits=MAX_DIGITS,
         decimal_places=DECIMAL_PLACES,
         default_currency=get_default_currency(),
+        required=False,
+        allow_null=True,
+        default=None,
     )
     transactions = ScrapeSyncTransactionSerializer(many=True)
 

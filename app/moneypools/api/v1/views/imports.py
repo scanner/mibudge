@@ -105,9 +105,14 @@ class BankAccountImportActions(viewsets.GenericViewSet):
             "Reconcile this account against a fresh snapshot from a "
             "live bank scraper.  All existing pending transactions on "
             "the account are deleted, posted transactions from the "
-            "scrape are de-duplicated against the database, and any "
+            "scrape are de-duplicated against the database (by "
+            "`bank_transaction_id` when a row has one, else by "
+            "transaction date, amount and raw description), and any "
             "new posted/pending rows are inserted in the order the "
-            "scraper supplies (newest-first).  Per-transaction running "
+            "scraper supplies (newest-first).  A pending row whose "
+            "`bank_transaction_id` is already posted is dropped.  When "
+            "`ending_balance` is given, the account's available balance "
+            "is checked against it.  Per-transaction running "
             "balance snapshots and the unallocated-budget allocation "
             "snapshots are recomputed before the request returns.  "
             "Runs atomically under the account + unallocated-budget "
@@ -135,12 +140,14 @@ class BankAccountImportActions(viewsets.GenericViewSet):
                 amount=stx["amount"],
                 transaction_type=stx.get("transaction_type", ""),
                 running_balance=stx.get("running_balance"),
+                bank_transaction_id=stx.get("bank_transaction_id"),
+                transaction_date=stx.get("transaction_date"),
             )
             for stx in validated["transactions"]
         ]
         payload = sync_scrape_svc.ScrapeSyncPayload(
             scraped_at=validated["scraped_at"],
-            ending_balance=validated["ending_balance"],
+            ending_balance=validated.get("ending_balance"),
             transactions=scraped_txs,
         )
 
