@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-17
+
+Three migrations, `users.0010`, `credentials.0001` and `credentials.0002`, which move the API key table to the new `credentials` app and rename the expiring-key notification kind. All three reverse: before going back to 0.4.6, run `manage.py migrate users 0009`, which reverses them in order.
+
 ### Added
 
 - BofA's `Shopping & Entertainment : Clothing/Shoes` category maps to `Personal : Clothing` in the BofA importers
@@ -263,7 +267,8 @@ One migration, `moneypools.0044`, which changes only a help text: going back to 
 - Production Docker image: nginx + gunicorn + supervisord, frontend SPA compiled and baked in
 - Drone CI pipeline: lint (ruff/mypy/vue-tsc), pytest, Docker image build and publish to GHCR and Docker Hub
 
-[Unreleased]: https://github.com/scanner/mibudge/compare/0.4.6...HEAD
+[Unreleased]: https://github.com/scanner/mibudge/compare/0.5.0...HEAD
+[0.5.0]: https://github.com/scanner/mibudge/compare/0.4.6...0.5.0
 [0.4.6]: https://github.com/scanner/mibudge/compare/0.4.5...0.4.6
 [0.4.5]: https://github.com/scanner/mibudge/compare/0.4.4...0.4.5
 [0.4.4]: https://github.com/scanner/mibudge/compare/0.4.3...0.4.4
