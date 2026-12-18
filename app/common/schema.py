@@ -28,6 +28,12 @@ a bare list of messages when a view raises `ValidationError("...")`
 # system imports
 from typing import Any
 
+# Project imports
+from credentials.permissions import (
+    RequiresInteractiveAuth,
+    RequiresInteractiveAuthForWrites,
+)
+
 # 3rd party imports
 from django_filters.rest_framework import DjangoFilterBackend
 from djmoney.contrib.django_rest_framework import MoneyField as DRFMoneyField
@@ -36,12 +42,6 @@ from drf_spectacular.openapi import AutoSchema as SpectacularAutoSchema
 from drf_spectacular.utils import OpenApiResponse
 from rest_framework import serializers
 from rest_framework.permissions import SAFE_METHODS, IsAdminUser
-
-# Project imports
-from users.permissions import (
-    RequiresInteractiveAuth,
-    RequiresInteractiveAuthForWrites,
-)
 
 
 ########################################################################

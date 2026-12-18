@@ -14,13 +14,14 @@ from datetime import timedelta
 # 3rd party imports
 import pytest
 import pytest_check as check
+from credentials.models import APIKey
 from django.urls import reverse
 from django.utils import timezone
 from rest_framework.test import APIClient
 
 # Project imports
 from tests.openapi_contract import SchemaCheckedAPIClient
-from users.models import APIKey, User
+from users.models import User
 
 pytestmark = pytest.mark.django_db
 

@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - `mibudge-bofa-live` names the row and cell when a transaction row cannot be read, and says whether the cell was empty or not displayed (bofa-scraper 2.0.1)
+- API keys move to a new `credentials` app that will hold every machine credential; the expiring-key notification's kind becomes `credentials.api_key_expiring` (was `users.api_key_expiring`)
 
 ### Fixed
 

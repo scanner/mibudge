@@ -13,13 +13,14 @@ from allauth.account.signals import (
     password_changed,
     password_reset,
 )
+from credentials.api_keys import api_key_summaries
 from django.dispatch import receiver
 
 # Project imports
 #
 from notifications.service import notify
 from users.notification_kinds import EMAIL_CHANGED, PASSWORD_CHANGED
-from users.sessions import api_key_summaries, end_all_sessions
+from users.sessions import end_all_sessions
 
 logger = logging.getLogger(__name__)
 

@@ -112,9 +112,11 @@ as its short-lived access token expires (≤ 60 minutes) and cannot be
 refreshed.
 
 Post-confirmation revocation also revokes every active API key
-(`revoke_all_api_keys()`), so any key minted during the takeover stops
-working at once; the owner's alert says how many keys were revoked, so
-they know to create new ones for their importers. Before confirmation
+(`revoke_all_api_keys()` in
+[`app/credentials/api_keys.py`](../app/credentials/api_keys.py)), so
+any key minted during the takeover stops working at once; the owner's
+alert says how many keys were revoked, so they know to create new ones
+for their importers. Before confirmation
 API keys keep working, as after a password reset: the owner's alert
 lists each active key (name, prefix, created, last used, newest first)
 with a link to revoke any, or all, of them. A password change does not

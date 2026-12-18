@@ -10,6 +10,7 @@ import pytest
 import pytest_check as check
 from django.core.mail import EmailMessage
 from django.template import TemplateDoesNotExist
+from django.template.loader import get_template
 from pytest_mock import MockerFixture
 
 # Project imports
@@ -24,6 +25,7 @@ from notifications.models import (
     NotificationLog,
     NotificationStatus,
 )
+from notifications.registry import registry
 from users.models import User
 
 pytestmark = [
@@ -131,6 +133,22 @@ class TestRenderWithFallback:
         """
         with pytest.raises(TemplateDoesNotExist):
             _render_with_fallback("nonexistent.kind", "email_body", "en-us", {})
+
+    ####################################################################
+    #
+    @pytest.mark.parametrize("name", ["email_subject", "email_body"])
+    @pytest.mark.parametrize(
+        "kind", [info.kind for info in registry.all()], ids=str
+    )
+    def test_every_registered_kind_has_email_templates(
+        self, kind: str, name: str
+    ) -> None:
+        """
+        GIVEN: a notification kind registered by an app
+        WHEN:  its email subject or body template is looked up
+        THEN:  it exists under the directory its dotted kind names
+        """
+        get_template(f"{_kind_template_dir(kind)}/{name}.en-us.txt")
 
     ####################################################################
     #

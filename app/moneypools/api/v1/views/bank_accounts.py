@@ -16,6 +16,7 @@ walks the MRO, so they route at `/bank-accounts/<id>/<url_path>/`:
 """
 
 # 3rd party imports
+from credentials.permissions import RequiresInteractiveAuth
 from django_filters.rest_framework import DjangoFilterBackend
 from drf_spectacular.utils import extend_schema, extend_schema_view
 from rest_framework import viewsets
@@ -31,7 +32,6 @@ from moneypools.permissions import (
     IsAccountOwner,
 )
 from moneypools.service import bank_account as bank_account_svc
-from users.permissions import RequiresInteractiveAuth
 
 from ..serializers.bank_accounts import BankAccountSerializer
 from .funding import BankAccountFundingActions

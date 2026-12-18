@@ -10,6 +10,7 @@ from unittest.mock import MagicMock
 #
 import pytest
 import pytest_check as check
+from credentials.models import APIKey
 from rest_framework.test import APIClient
 from rest_framework_simplejwt.tokens import RefreshToken
 
@@ -17,7 +18,7 @@ from rest_framework_simplejwt.tokens import RefreshToken
 #
 from tests.users.session_checks import session_valid
 from users.api.v1.views import UserViewSet
-from users.models import APIKey, User
+from users.models import User
 from users.views import REFRESH_COOKIE_NAME
 
 pytestmark = pytest.mark.django_db

@@ -3,6 +3,7 @@
 import os
 import types
 from collections.abc import Callable, Generator
+from datetime import timedelta
 from unittest.mock import MagicMock
 
 # 3rd party imports
@@ -10,9 +11,11 @@ import factory.random
 import py
 import pytest
 import redis
+from credentials.models import APIKey
 from django.conf import LazySettings
 from django.core.cache import cache
 from django.db import connections
+from django.utils import timezone
 from fakeredis import FakeRedisConnection, FakeServer
 from pytest_factoryboy import register
 from pytest_mock import MockerFixture
@@ -23,7 +26,7 @@ import notifications.service as notifications_service
 from common.db import SQLITE_ENGINE, apply_sqlite_locking
 from tests.openapi_contract import SchemaCheckedAPIClient
 from tests.users.factories import UserFactory
-from users.models import APIKey, User
+from users.models import User
 
 register(UserFactory)  # UserFactory -> user_factory fixture
 
@@ -371,6 +374,32 @@ def make_api_key_client() -> Callable[..., APIClient]:
         return client
 
     return _make
+
+
+####################################################################
+#
+@pytest.fixture
+def api_keys_in_every_state(user: User) -> dict[str, APIKey]:
+    """API keys for `user`: one active, one revoked, one expired.
+
+    Only the active key counts as live -- it is the one a password
+    reset lists and revoke-all revokes.
+    """
+    active, _ = APIKey.make(user, "active importer")
+    revoked, _ = APIKey.make(user, "revoked importer")
+    revoked.revoke()
+    expired, _ = APIKey.make(
+        user, "expired importer", expires_at=timezone.now() - timedelta(days=1)
+    )
+    return {"active": active, "revoked": revoked, "expired": expired}
+
+
+####################################################################
+#
+@pytest.fixture
+def active_keys(request: pytest.FixtureRequest, user: User) -> list[APIKey]:
+    """`request.param` active API keys for `user`."""
+    return [APIKey.make(user, f"importer {n}")[0] for n in range(request.param)]
 
 
 ####################################################################

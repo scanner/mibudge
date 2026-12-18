@@ -31,6 +31,7 @@ from datetime import timedelta
 #
 import pytest
 import pytest_check as check
+from credentials.models import APIKey
 from django.core.mail import EmailMessage
 from django.test import Client
 from django.urls import reverse
@@ -45,7 +46,7 @@ from rest_framework_simplejwt.tokens import RefreshToken
 from notifications.channels.email import EmailChannel
 from notifications.models import Notification
 from tests.users.session_checks import session_valid
-from users.models import APIKey, EmailChangeRequest, User
+from users.models import EmailChangeRequest, User
 from users.notification_kinds import (
     EMAIL_CHANGE_REQUESTED,
     EMAIL_CHANGE_SECURITY_ALERT,
