@@ -8,6 +8,7 @@ are the public token-based endpoints the invitee uses.
 """
 
 # 3rd party imports
+from credentials.permissions import RequiresInteractiveAuth
 from django.db import transaction
 from drf_spectacular.utils import (
     OpenApiParameter,
@@ -24,7 +25,6 @@ from common.schema import error_response
 from moneypools.models import BankAccount, BankAccountInvitation
 from moneypools.permissions import IsAccountOwner
 from moneypools.service import invitation as invitation_svc
-from users.permissions import RequiresInteractiveAuth
 
 from ..serializers.invitations import (
     BankAccountInvitationSerializer,

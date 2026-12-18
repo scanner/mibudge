@@ -18,6 +18,7 @@ from types import ModuleType
 # 3rd party imports
 import pytest
 import pytest_check as check
+from credentials.permissions import RequiresInteractiveAuth
 
 # Project imports
 from moneypools.api.v1 import serializers as v1_serializers
@@ -26,7 +27,6 @@ from moneypools.api.v1.views import BankAccountViewSet
 from moneypools.api.v1.views.funding import BankAccountFundingActions
 from moneypools.api.v1.views.imports import BankAccountImportActions
 from moneypools.api.v1.views.invitations import BankAccountInvitationActions
-from users.permissions import RequiresInteractiveAuth
 
 VIEW_NAMES = [
     "BankViewSet",

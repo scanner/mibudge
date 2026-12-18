@@ -17,7 +17,7 @@ from rest_framework.request import Request
 from rest_framework.views import APIView
 
 # Project imports
-from users.models import APIKey
+from credentials.models import APIKey
 
 
 ########################################################################

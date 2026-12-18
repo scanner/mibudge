@@ -12,6 +12,7 @@ The module path mirrors the URL -- each Django app owns an
 ``api/v1/`` subpackage for its v1 views, serializers, and filters.
 """
 
+from credentials.api.v1.views import APIKeyViewSet
 from django.conf import settings
 from django.urls import path
 from rest_framework.routers import DefaultRouter, SimpleRouter
@@ -34,7 +35,7 @@ from notifications.api.v1.views import (
     ChannelPreferenceViewSet,
     NotificationPreferenceViewSet,
 )
-from users.api.v1.views import APIKeyViewSet, UserViewSet
+from users.api.v1.views import UserViewSet
 
 if settings.DEBUG:
     router = DefaultRouter()

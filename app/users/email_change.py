@@ -57,6 +57,8 @@ from datetime import timedelta
 from typing import TYPE_CHECKING
 from zoneinfo import ZoneInfo
 
+from credentials.api_keys import api_key_summaries, revoke_all_api_keys
+
 # 3rd party imports
 #
 from django.conf import settings
@@ -74,11 +76,7 @@ from users.notification_kinds import (
     EMAIL_CHANGE_REQUESTED,
     EMAIL_CHANGE_SECURITY_ALERT,
 )
-from users.sessions import (
-    api_key_summaries,
-    end_all_sessions,
-    revoke_all_api_keys,
-)
+from users.sessions import end_all_sessions
 
 if TYPE_CHECKING:
     from users.models import User

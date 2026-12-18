@@ -2486,7 +2486,7 @@ class TestPermissions:
 class TestAPIKeyAuthParity:
     """An API key must see exactly the same domain data a JWT session for
     the same user sees.  Complements the status-code-only checks in
-    tests.users.test_api_keys.TestRequiresInteractiveAuth, which cover
+    tests.credentials.test_api_keys.TestRequiresInteractiveAuth, which cover
     that machine credentials are denied on user/security endpoints and
     allowed on domain endpoints, but don't check response payloads.
     """
