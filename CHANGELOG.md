@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-18
+
 One migration, `moneypools.0045`, which stores blank `bank_transaction_id`s as NULL and makes the field unique within a bank account; it fails if two transactions in one account already share an id. It reverses: before going back to 0.5.0, run `manage.py migrate moneypools 0044` (blank ids stay NULL).
 
 ### Added
@@ -282,7 +284,8 @@ One migration, `moneypools.0044`, which changes only a help text: going back to 
 - Production Docker image: nginx + gunicorn + supervisord, frontend SPA compiled and baked in
 - Drone CI pipeline: lint (ruff/mypy/vue-tsc), pytest, Docker image build and publish to GHCR and Docker Hub
 
-[Unreleased]: https://github.com/scanner/mibudge/compare/0.5.0...HEAD
+[Unreleased]: https://github.com/scanner/mibudge/compare/0.6.0...HEAD
+[0.6.0]: https://github.com/scanner/mibudge/compare/0.5.0...0.6.0
 [0.5.0]: https://github.com/scanner/mibudge/compare/0.4.6...0.5.0
 [0.4.6]: https://github.com/scanner/mibudge/compare/0.4.5...0.4.6
 [0.4.5]: https://github.com/scanner/mibudge/compare/0.4.4...0.4.5
